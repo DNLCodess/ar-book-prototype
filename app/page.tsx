@@ -32,10 +32,22 @@ export default function Home() {
     setRunning(true);
   };
 
-  const retry = useCallback(() => {
-    setStatus('starting');
-    setAttempt((n) => n + 1);
-  }, []);
+  // A full reload is the only reliable recovery on iOS Safari, where a denied camera permission
+  // sticks for the page's lifetime. The user taps Start again (which also re-unlocks audio).
+  const retry = useCallback(() => window.location.reload(), []);
+
+  // MindAR fixes its tracking input size at start, so rotating the phone breaks alignment.
+  // Restart AR cleanly whenever the orientation flips.
+  useEffect(() => {
+    if (!running) return;
+    const mq = window.matchMedia('(orientation: portrait)');
+    const restart = () => {
+      setStatus('starting');
+      setAttempt((n) => n + 1);
+    };
+    mq.addEventListener('change', restart);
+    return () => mq.removeEventListener('change', restart);
+  }, [running]);
 
   return (
     <main className={styles.main}>

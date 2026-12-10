@@ -24,6 +24,11 @@ declare module 'mind-ar/dist/mindar-image-three.prod.js' {
     renderer: WebGLRenderer;
     scene: Scene;
     camera: PerspectiveCamera;
+    /** Set once start() has requested the camera; null after teardown. */
+    video?: HTMLVideoElement | null;
+    /** Exists only once the camera started; holds the tracking worker. */
+    controller?: { dispose(): void; worker?: Worker };
+    resize(): void;
     addAnchor(targetIndex: number): MindARAnchor;
     start(): Promise<void>;
     stop(): void;

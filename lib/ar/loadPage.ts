@@ -14,9 +14,27 @@ export interface LoadedPage {
   spin: SpinTween;
 }
 
-/** Creates the anchor for a page and loads its model onto it, with its idle animation playing. */
-export async function loadPage(mindar: MindARThree, entry: PageEntry, loader: GLTFLoader): Promise<LoadedPage> {
+export interface PageHandlers {
+  /** `page` is null if the target was found before its model finished loading. */
+  onFound: (entry: PageEntry, page: LoadedPage | null) => void;
+  onLost: (entry: PageEntry) => void;
+}
+
+/**
+ * Creates the anchor for a page (synchronously, so it exists before mindar.start()), attaches the
+ * found/lost handlers straight away, then loads the model onto it with its idle animation playing.
+ */
+export async function loadPage(
+  mindar: MindARThree,
+  entry: PageEntry,
+  loader: GLTFLoader,
+  handlers: PageHandlers,
+): Promise<LoadedPage> {
   const anchor = mindar.addAnchor(entry.targetIndex);
+  let loaded: LoadedPage | null = null;
+  anchor.onTargetFound = () => handlers.onFound(entry, loaded);
+  anchor.onTargetLost = () => handlers.onLost(entry);
+
   const gltf = await loader.loadAsync(entry.model);
 
   // Wrap the model so the spin (around the page's normal once rotated upright) doesn't fight
@@ -40,7 +58,8 @@ export async function loadPage(mindar: MindARThree, entry: PageEntry, loader: GL
     idle.play();
   }
 
-  return { entry, anchor, root, mixer, actions, idle, spin: new SpinTween(1) };
+  loaded = { entry, anchor, root, mixer, actions, idle, spin: new SpinTween(1) };
+  return loaded;
 }
 
 /** Runs the page's tap action. */

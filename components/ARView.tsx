@@ -7,8 +7,10 @@ import { MindARThree } from 'mind-ar/dist/mindar-image-three.prod.js';
 import type { Manifest } from '@/lib/manifest';
 import type { ARStatus } from '@/lib/status';
 import { toNDC } from '@/lib/interaction';
+import { withTimeout } from '@/lib/async';
 import { loadPage, runTap, type LoadedPage } from '@/lib/ar/loadPage';
 import { hitsModel } from '@/lib/ar/hit';
+import { teardownMindAR } from '@/lib/ar/teardown';
 import styles from '@/app/page.module.css';
 
 interface Props {
@@ -18,14 +20,11 @@ interface Props {
   onStatus: (s: ARStatus) => void;
 }
 
+/** MindAR's start() never settles if loading the targets or the tracker throws inside it. */
+const START_TIMEOUT_MS = 20_000;
+
 function pauseAll(audio: Map<number, HTMLAudioElement>) {
   audio.forEach((a) => a.pause());
-}
-
-function stopCamera(container: HTMLElement) {
-  const video = container.querySelector('video');
-  const stream = video?.srcObject;
-  if (stream instanceof MediaStream) stream.getTracks().forEach((t) => t.stop());
 }
 
 function disposeObject(root: THREE.Object3D) {
@@ -38,6 +37,11 @@ function disposeObject(root: THREE.Object3D) {
       m.dispose();
     });
   });
+}
+
+function cameraTrackEnded(video: HTMLVideoElement | null | undefined): boolean {
+  const stream = video?.srcObject;
+  return stream instanceof MediaStream && stream.getVideoTracks().every((t) => t.readyState === 'ended');
 }
 
 export default function ARView({ manifest, audio, onStatus }: Props) {
@@ -54,7 +58,7 @@ export default function ARView({ manifest, audio, onStatus }: Props) {
     container.style.cssText = 'position:absolute;inset:0;overflow:hidden';
     host.appendChild(container);
     let cancelled = false;
-    let started = false;
+    let tornDown = false;
 
     const mindar = new MindARThree({
       container,
@@ -66,41 +70,57 @@ export default function ARView({ manifest, audio, onStatus }: Props) {
     });
     const { renderer, scene, camera } = mindar;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Phones report DPR 3; rendering 9× the pixels competes with tracking for the GPU.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.5));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
     sun.position.set(1, 2, 1);
     scene.add(sun);
 
-    const pages: LoadedPage[] = [];
-    let visible: LoadedPage | null = null;
+    const pages = new Map<number, LoadedPage>();
+    let visibleIndex: number | null = null;
     const loader = new GLTFLoader();
 
-    // Anchors must exist before start(); models fill in as they load.
-    const loading = Promise.allSettled(
-      manifest.pages.map(async (entry) => {
-        const page = await loadPage(mindar, entry, loader);
-        if (cancelled) return;
-        const clip = audio.get(entry.targetIndex);
-        page.anchor.onTargetFound = () => {
-          visible = page;
+    const teardown = () => {
+      if (tornDown) return;
+      tornDown = true;
+      teardownMindAR(mindar, container);
+    };
+
+    const fail = (status: 'camera-error' | 'interrupted', why: unknown) => {
+      if (cancelled) return;
+      console.warn(`[AR] ${status}:`, why instanceof Error ? why.message : String(why));
+      pauseAll(audio);
+      teardown();
+      onStatus(status);
+    };
+
+    // Anchors and their found/lost handlers are created synchronously inside loadPage, so they
+    // exist before start() and work even if a page is found before its model has loaded.
+    manifest.pages.forEach((entry) => {
+      const clip = audio.get(entry.targetIndex);
+      loadPage(mindar, entry, loader, {
+        onFound: () => {
+          visibleIndex = entry.targetIndex;
           onStatus('tracking');
           if (clip && document.visibilityState === 'visible') {
             clip.currentTime = 0;
             clip.play().catch((e: unknown) => console.warn('[AR] audio blocked', e));
           }
-        };
-        page.anchor.onTargetLost = () => {
-          if (visible === page) visible = null;
+        },
+        onLost: () => {
+          if (visibleIndex === entry.targetIndex) visibleIndex = null;
           clip?.pause();
           onStatus('lost');
-        };
-        pages.push(page);
-      }),
-    ).then((results) =>
-      results.forEach((r, i) => {
-        if (r.status === 'rejected') console.error('[AR] page', manifest.pages[i].name, r.reason);
-      }),
-    );
+        },
+      }).then(
+        (page) => {
+          if (cancelled) disposeObject(page.root);
+          else pages.set(entry.targetIndex, page);
+        },
+        (err: unknown) => console.error('[AR] page', entry.name, err),
+      );
+    });
 
     const clock = new THREE.Clock();
     let frames = 0;
@@ -111,12 +131,12 @@ export default function ARView({ manifest, audio, onStatus }: Props) {
         frames++;
         fpsWindow += dt;
         if (fpsWindow >= 1) {
-          debugRef.current.textContent = `${Math.round(frames / fpsWindow)} fps\npage: ${visible ? visible.entry.targetIndex : '–'}`;
+          debugRef.current.textContent = `${Math.round(frames / fpsWindow)} fps\npage: ${visibleIndex ?? '–'}`;
           frames = 0;
           fpsWindow = 0;
         }
       }
-      for (const p of pages) {
+      for (const p of pages.values()) {
         p.mixer?.update(dt);
         const z = p.spin.update(dt);
         if (z !== null) p.root.rotation.z = z;
@@ -126,6 +146,7 @@ export default function ARView({ manifest, audio, onStatus }: Props) {
 
     const raycaster = new THREE.Raycaster();
     const onPointerDown = (e: PointerEvent) => {
+      const visible = visibleIndex === null ? undefined : pages.get(visibleIndex);
       if (!visible) return;
       const ndc = toNDC(e.clientX, e.clientY, host.getBoundingClientRect());
       raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
@@ -133,56 +154,69 @@ export default function ARView({ manifest, audio, onStatus }: Props) {
     };
     host.addEventListener('pointerdown', onPointerDown);
 
-    // Don't keep playing behind the lock screen or another tab.
+    // Backgrounding: stop sound; on return, wake the camera or offer Retry if the OS ended it.
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') pauseAll(audio);
+      if (document.visibilityState === 'hidden') {
+        pauseAll(audio);
+        return;
+      }
+      if (tornDown || !mindar.video) return;
+      if (cameraTrackEnded(mindar.video)) fail('interrupted', 'camera track ended while in background');
+      else mindar.video.play().catch(() => undefined);
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      fail('interrupted', 'WebGL context lost');
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+
     onStatus('starting');
-    // loadPage() calls addAnchor() synchronously before its first await, so every anchor exists
-    // by now and the camera can start while the models are still downloading.
-    void loading;
-    mindar
-      .start()
+    withTimeout(mindar.start(), START_TIMEOUT_MS)
       .then(() => {
         if (cancelled) {
-          mindar.stop();
-          stopCamera(container);
-          container.remove();
+          teardown();
           return;
         }
-        started = true;
         onStatus('scanning');
         clock.getDelta();
         renderer.setAnimationLoop(render);
       })
       .catch((err: unknown) => {
+        if (cancelled) {
+          teardown();
+          return;
+        }
         // MindAR rejects with no reason when getUserMedia fails (permission denied, no camera).
-        if (!cancelled) onStatus('camera-error');
-        console.warn('[AR] start failed:', err instanceof Error ? err.message : String(err));
+        // Anything else (targets/tracker failed to load, or the start timed out) is 'interrupted'.
+        const cameraLive = mindar.video?.srcObject instanceof MediaStream && !cameraTrackEnded(mindar.video);
+        fail(cameraLive ? 'interrupted' : 'camera-error', err);
       });
 
     if (debug) {
-      (window as unknown as { __ar: unknown }).__ar = { pages, camera, host, audio, getVisible: () => visible };
+      (window as unknown as { __ar: unknown }).__ar = {
+        pages,
+        camera,
+        host,
+        audio,
+        mindar,
+        getVisible: () => (visibleIndex === null ? null : (pages.get(visibleIndex) ?? null)),
+      };
     }
 
     return () => {
       cancelled = true;
       host.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('visibilitychange', onVisibility);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       pauseAll(audio);
-      renderer.setAnimationLoop(null);
-      if (started) {
-        mindar.stop();
-        stopCamera(container);
-        container.remove();
-      }
       pages.forEach((p) => {
         p.mixer?.stopAllAction();
         disposeObject(p.root);
       });
-      renderer.dispose();
+      // If start() is still pending, its settle handler tears down (stopping the camera it opens).
+      if (mindar.controller || !mindar.video) teardown();
     };
   }, [manifest, audio, onStatus, debug]);
 

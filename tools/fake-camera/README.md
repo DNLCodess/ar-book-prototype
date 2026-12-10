@@ -12,6 +12,7 @@ python3 tools/fake-camera/make_tilt.py /tmp/tilt.y4m public/targets/src/raccoon.
 # 2. Run against dev (npm run dev) or the deployed URL
 node tools/fake-camera/tap.mjs http://localhost:3000 /tmp/tilt.y4m /tmp/shot 20          # tracking + tap per page, screenshots
 node tools/fake-camera/status-audio.mjs http://localhost:3000 /tmp/both.y4m /tmp/status  # banners, audio, hidden tab, camera denied + Retry
+node tools/fake-camera/review-fixes.mjs http://localhost:3000 /tmp/both.y4m             # pixel ratio, context loss, background, rotation, leaks, slow models
 ```
 
 Set `CHROME=/path/to/chrome` if Chrome isn't in `/Applications`.

@@ -1,4 +1,4 @@
-import { statusMessage, type ARStatus } from '@/lib/status';
+import { needsRetry, statusMessage, type ARStatus } from '@/lib/status';
 import styles from '@/app/page.module.css';
 
 interface Props {
@@ -12,7 +12,7 @@ export default function Overlay({ status, onRetry }: Props) {
   return (
     <div className={styles.banner} data-status={status} role="status" aria-live="polite">
       <p>{message}</p>
-      {status === 'camera-error' && (
+      {needsRetry(status) && (
         <button className={styles.primary} onClick={onRetry}>
           Retry
         </button>

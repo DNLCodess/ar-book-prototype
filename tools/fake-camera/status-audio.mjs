@@ -49,7 +49,8 @@ const args = ['--use-fake-device-for-media-stream', `--use-file-for-fake-video-c
   console.log('DENIED -> ' + await page.textContent('[data-status]'));
   await page.screenshot({ path: `${out}-denied.png` });
   await ctx.grantPermissions(['camera']);
-  await page.getByRole('button', { name: 'Retry' }).click();
+  await page.getByRole('button', { name: 'Retry' }).click(); // reloads the page
+  await page.getByRole('button', { name: 'Start' }).click();
   await page.waitForFunction(() => document.querySelector('[data-status]')?.getAttribute('data-status') !== 'camera-error', null, { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(3000);
   console.log('AFTER GRANT + RETRY -> ' + (await page.evaluate(() => document.querySelector('[data-status]')?.getAttribute('data-status') ?? '(no banner = tracking)')) + ', videos=' + await page.evaluate(() => document.querySelectorAll('video').length));

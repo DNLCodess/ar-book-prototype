@@ -17,7 +17,9 @@ Run with [`tools/fake-camera`](../tools/fake-camera/README.md): synthetic 640×4
 | Tap | Figure spins 360°; fox plays Run once, then returns to Survey |
 | Audio | Each page's chime plays on detection, stops on loss and when the tab is hidden |
 | Missing model | Other page still works; console shows `[AR] page <name> …` |
-| Camera denied | Message + Retry; after allowing access, Retry starts tracking |
+| Camera denied | Message + Retry (reloads); after allowing access, Start tracks again |
+| Context loss / camera ended in background / rotation | "AR stopped" + Retry / AR restarts itself (simulated) |
+| Pixel ratio | Capped at 2 (a DPR-3 iPhone renders ~2.25× fewer pixels) |
 | Render loop | ~60 fps headless on a Mac (says nothing about phones) |
 
 **Not tested by simulation:** real camera focus/exposure, hand shake (jitter), printed paper, lighting, iOS Safari audio unlock, phone performance.
@@ -34,6 +36,14 @@ _Summarise `device-tests.md` here: per-device detection time, jitter, FPS, audio
 
 ## 4. Fixes made during testing
 - Overnight build: StrictMode double start stopping the live camera (fixed). Camera-denied state not shown (fixed). Thin model hard to tap (padded hit box).
+- Final code review (all fixed and checked with `tools/fake-camera/review-fixes.mjs`, which failed on the old build and passes on the new one):
+  - start hanging forever if the targets file is missing or the tracker fails: now a clear error, plus a 20 s timeout → "AR stopped" + Retry
+  - a page found before its model loaded got no sound or status
+  - MindAR leaking its worker, GPU context and a resize listener on every restart
+  - rendering at 3× pixel ratio on iPhones (capped at 2)
+  - rotating the phone breaking alignment (AR restarts)
+  - camera or WebGL lost after backgrounding (now "AR stopped" + Retry)
+  - Retry not recovering iOS's sticky camera denial (Retry now reloads)
 
 ## 5. Next: real-page round
 1. Compile the real pages into one `.mind` file with the [MindAR compiler](https://hiukim.github.io/mind-ar-js-doc/tools/compile). Note the order: it sets each page's `targetIndex`.

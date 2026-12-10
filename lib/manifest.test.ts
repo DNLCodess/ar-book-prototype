@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ManifestError, parseManifest } from './manifest';
+import { ManifestError, loadManifest, parseManifest } from './manifest';
 
 const base = { targets: '/t.mind' };
 
@@ -104,6 +104,35 @@ describe('public/pages.json', () => {
     expect(m.pages.length).toBeGreaterThanOrEqual(2);
     for (const path of [m.targets, ...m.pages.flatMap((p) => [p.model, p.audio ?? m.targets])]) {
       expect(existsSync(`public${path}`), path).toBe(true);
+    }
+  });
+});
+
+describe('loadManifest', () => {
+  const good = { targets: '/t.mind', pages: [{ targetIndex: 0, model: '/m.glb' }] };
+  const stubFetch = (handler: (url: string, init?: RequestInit) => Response) => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => handler(url, init)) as typeof fetch;
+    return () => (globalThis.fetch = original);
+  };
+
+  it('fails with a clear error when the targets file is missing', async () => {
+    const restore = stubFetch((url) =>
+      url === '/pages.json' ? new Response(JSON.stringify(good)) : new Response('Not found', { status: 404 }),
+    );
+    try {
+      await expect(loadManifest()).rejects.toThrow('targets file /t.mind not found (HTTP 404)');
+    } finally {
+      restore();
+    }
+  });
+
+  it('loads when the targets file exists', async () => {
+    const restore = stubFetch((url) => (url === '/pages.json' ? new Response(JSON.stringify(good)) : new Response('')));
+    try {
+      await expect(loadManifest()).resolves.toMatchObject({ targets: '/t.mind' });
+    } finally {
+      restore();
     }
   });
 });

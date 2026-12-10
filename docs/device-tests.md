@@ -33,6 +33,10 @@ Targets from the PRD: detection under 3 s indoors, no visible jitter at reading 
 - [ ] Hold the phone very close to the page and then far from it: at what distances does tracking drop?
 - [ ] Tilt the phone steeply over the page.
 - [ ] iPhone: is the first page's sound heard? (This tests the iOS audio unlock.)
+- [ ] iPhone: flip the silent switch on, then off. Is the sound heard in each case? (Silent mode muting web audio is normal iOS behaviour; just note it.)
+- [ ] Rotate the phone to landscape while tracking, then back. AR should restart by itself and track again.
+- [ ] Lock the phone while tracking, unlock it, and come back. Does the camera resume, or does it show "AR stopped" with a working Retry?
+- [ ] On iPhone: deny camera, tap Retry (the page reloads), allow, Start. Does it work?
 
 ## Unassisted user runs (5 people)
 

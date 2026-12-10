@@ -110,5 +110,9 @@ export async function loadManifest(url = '/pages.json'): Promise<Manifest> {
   } catch {
     throw new ManifestError(`${url} is not valid JSON`);
   }
-  return parseManifest(json);
+  const manifest = parseManifest(json);
+  // A missing .mind file would otherwise hang MindAR's start() forever (it never rejects).
+  const targets = await fetch(manifest.targets, { method: 'HEAD', cache: 'no-store' });
+  if (!targets.ok) throw new ManifestError(`targets file ${manifest.targets} not found (HTTP ${targets.status})`);
+  return manifest;
 }
