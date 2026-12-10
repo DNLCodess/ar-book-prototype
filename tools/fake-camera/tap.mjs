@@ -15,7 +15,6 @@ while (Date.now() - t0 < Number(secs) * 1000) {
     const ar = window.__ar; const v = ar?.getVisible(); if (!v) return null;
     const pos = v.root.getWorldPosition(v.root.position.clone());
     // project the model's world-space centre to the screen
-    const box = { min: null };
     const p = pos.clone(); p.project(ar.camera);
     const r = ar.host.getBoundingClientRect();
     return { idx: v.entry.targetIndex, name: v.entry.name, x: (p.x + 1) / 2 * r.width + r.left, y: (1 - p.y) / 2 * r.height + r.top,
