@@ -96,3 +96,14 @@ describe('parseManifest', () => {
     ).toContain('pages[0].position');
   });
 });
+
+describe('public/pages.json', () => {
+  it('real pages.json parses and points at files that exist', async () => {
+    const { readFileSync, existsSync } = await import('node:fs');
+    const m = parseManifest(JSON.parse(readFileSync('public/pages.json', 'utf8')));
+    expect(m.pages.length).toBeGreaterThanOrEqual(2);
+    for (const path of [m.targets, ...m.pages.flatMap((p) => [p.model, p.audio ?? m.targets])]) {
+      expect(existsSync(`public${path}`), path).toBe(true);
+    }
+  });
+});
