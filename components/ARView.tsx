@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MindARThree } from 'mind-ar/dist/mindar-image-three.prod.js';
@@ -9,10 +9,17 @@ import type { ARStatus } from '@/lib/status';
 import { toNDC } from '@/lib/interaction';
 import { loadPage, runTap, type LoadedPage } from '@/lib/ar/loadPage';
 import { hitsModel } from '@/lib/ar/hit';
+import styles from '@/app/page.module.css';
 
 interface Props {
   manifest: Manifest;
+  /** Page audio keyed by targetIndex, already unlocked by the Start tap. */
+  audio: Map<number, HTMLAudioElement>;
   onStatus: (s: ARStatus) => void;
+}
+
+function pauseAll(audio: Map<number, HTMLAudioElement>) {
+  audio.forEach((a) => a.pause());
 }
 
 function stopCamera(container: HTMLElement) {
@@ -33,8 +40,11 @@ function disposeObject(root: THREE.Object3D) {
   });
 }
 
-export default function ARView({ manifest, onStatus }: Props) {
+export default function ARView({ manifest, audio, onStatus }: Props) {
+  // This component only ever renders in the browser (ssr: false), so reading the URL here is safe.
+  const [debug] = useState(() => new URLSearchParams(window.location.search).has('debug'));
   const hostRef = useRef<HTMLDivElement>(null);
+  const debugRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const host = hostRef.current!;
@@ -70,12 +80,18 @@ export default function ARView({ manifest, onStatus }: Props) {
       manifest.pages.map(async (entry) => {
         const page = await loadPage(mindar, entry, loader);
         if (cancelled) return;
+        const clip = audio.get(entry.targetIndex);
         page.anchor.onTargetFound = () => {
           visible = page;
           onStatus('tracking');
+          if (clip && document.visibilityState === 'visible') {
+            clip.currentTime = 0;
+            clip.play().catch((e: unknown) => console.warn('[AR] audio blocked', e));
+          }
         };
         page.anchor.onTargetLost = () => {
           if (visible === page) visible = null;
+          clip?.pause();
           onStatus('lost');
         };
         pages.push(page);
@@ -87,8 +103,19 @@ export default function ARView({ manifest, onStatus }: Props) {
     );
 
     const clock = new THREE.Clock();
+    let frames = 0;
+    let fpsWindow = 0;
     const render = () => {
       const dt = clock.getDelta();
+      if (debugRef.current) {
+        frames++;
+        fpsWindow += dt;
+        if (fpsWindow >= 1) {
+          debugRef.current.textContent = `${Math.round(frames / fpsWindow)} fps\npage: ${visible ? visible.entry.targetIndex : '–'}`;
+          frames = 0;
+          fpsWindow = 0;
+        }
+      }
       for (const p of pages) {
         p.mixer?.update(dt);
         const z = p.spin.update(dt);
@@ -105,6 +132,12 @@ export default function ARView({ manifest, onStatus }: Props) {
       if (hitsModel(raycaster.ray, visible.root)) runTap(visible);
     };
     host.addEventListener('pointerdown', onPointerDown);
+
+    // Don't keep playing behind the lock screen or another tab.
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') pauseAll(audio);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     onStatus('starting');
     // loadPage() calls addAnchor() synchronously before its first await, so every anchor exists
@@ -125,17 +158,20 @@ export default function ARView({ manifest, onStatus }: Props) {
         renderer.setAnimationLoop(render);
       })
       .catch((err: unknown) => {
-        console.error('[AR] start failed', err);
+        // MindAR rejects with no reason when getUserMedia fails (permission denied, no camera).
         if (!cancelled) onStatus('camera-error');
+        console.warn('[AR] start failed:', err instanceof Error ? err.message : String(err));
       });
 
-    if (new URLSearchParams(window.location.search).has('debug')) {
-      (window as unknown as { __ar: unknown }).__ar = { pages, camera, host, getVisible: () => visible };
+    if (debug) {
+      (window as unknown as { __ar: unknown }).__ar = { pages, camera, host, audio, getVisible: () => visible };
     }
 
     return () => {
       cancelled = true;
       host.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('visibilitychange', onVisibility);
+      pauseAll(audio);
       renderer.setAnimationLoop(null);
       if (started) {
         mindar.stop();
@@ -148,7 +184,12 @@ export default function ARView({ manifest, onStatus }: Props) {
       });
       renderer.dispose();
     };
-  }, [manifest, onStatus]);
+  }, [manifest, audio, onStatus, debug]);
 
-  return <div ref={hostRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', touchAction: 'none' }} />;
+  return (
+    <>
+      <div ref={hostRef} style={{ position: 'absolute', inset: 0, overflow: 'hidden', touchAction: 'none' }} />
+      {debug && <div ref={debugRef} className={styles.debug} data-debug />}
+    </>
+  );
 }

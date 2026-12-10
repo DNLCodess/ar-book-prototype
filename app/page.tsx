@@ -1,9 +1,11 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import StartScreen from '@/components/StartScreen';
+import Overlay from '@/components/Overlay';
 import { loadManifest, type Manifest } from '@/lib/manifest';
+import { createPageAudio, unlockAudio } from '@/lib/audio';
 import type { ARStatus } from '@/lib/status';
 import styles from './page.module.css';
 
@@ -12,23 +14,37 @@ const ARView = dynamic(() => import('@/components/ARView'), { ssr: false });
 export default function Home() {
   const [manifest, setManifest] = useState<Manifest | null>(null);
   const [manifestError, setManifestError] = useState<string | null>(null);
-  const [mode, setMode] = useState<'idle' | 'running'>('idle');
+  const [running, setRunning] = useState(false);
   const [status, setStatus] = useState<ARStatus>('starting');
+  const [attempt, setAttempt] = useState(0);
+  const [audio, setAudio] = useState<Map<number, HTMLAudioElement> | null>(null);
 
   useEffect(() => {
     loadManifest().then(setManifest, (e: Error) => setManifestError(e.message));
   }, []);
 
+  const start = () => {
+    if (!manifest) return;
+    // Must run synchronously inside the tap so iOS Safari allows these elements to play later.
+    const clips = audio ?? createPageAudio(manifest.pages);
+    void unlockAudio(clips.values());
+    setAudio(clips);
+    setRunning(true);
+  };
+
+  const retry = useCallback(() => {
+    setStatus('starting');
+    setAttempt((n) => n + 1);
+  }, []);
+
   return (
     <main className={styles.main}>
-      {mode === 'idle' || !manifest ? (
-        <StartScreen onStart={() => setMode('running')} disabled={!manifest} error={manifestError} />
+      {!running || !manifest || !audio ? (
+        <StartScreen onStart={start} disabled={!manifest} error={manifestError} />
       ) : (
         <>
-          <ARView manifest={manifest} onStatus={setStatus} />
-          <div data-status={status} style={{ position: 'absolute', bottom: 24, left: 16, right: 16, textAlign: 'center' }}>
-            {status}
-          </div>
+          <ARView key={attempt} manifest={manifest} audio={audio} onStatus={setStatus} />
+          <Overlay status={status} onRetry={retry} />
         </>
       )}
     </main>
