@@ -1,0 +1,6 @@
+{
+  "name": "canvas",
+  "version": "2.11.2",
+  "description": "Empty stub. mind-ar lists canvas only for its Node offline compiler, which this app never uses; the real package fails to build natively.",
+  "main": "index.js"
+}
