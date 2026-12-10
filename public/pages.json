@@ -7,7 +7,7 @@
       "model": "/models/rigged-figure.glb",
       "scale": 0.35,
       "position": [0, 0, 0],
-      "rotation": [1.5708, 0, 0],
+      "rotation": [0.7854, 0, 0],
       "tap": { "type": "spin" },
       "audio": "/audio/page0.wav"
     },
@@ -17,7 +17,7 @@
       "model": "/models/fox.glb",
       "scale": 0.005,
       "position": [0, 0, 0],
-      "rotation": [1.5708, 0, 0],
+      "rotation": [0.7854, 0, 0],
       "animation": "Survey",
       "tap": { "type": "animation", "clip": "Run" },
       "audio": "/audio/page1.wav"
