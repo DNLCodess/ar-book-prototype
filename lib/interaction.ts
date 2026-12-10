@@ -7,10 +7,9 @@ export interface RectLike {
 
 /** Convert a screen point to normalized device coordinates (-1..1, y up), as Three.js raycasting expects. */
 export function toNDC(clientX: number, clientY: number, rect: RectLike): { x: number; y: number } {
-  return {
-    x: ((clientX - rect.left) / rect.width) * 2 - 1,
-    y: -(((clientY - rect.top) / rect.height) * 2 - 1),
-  };
+  const x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  const y = 1 - ((clientY - rect.top) / rect.height) * 2;
+  return { x, y };
 }
 
 const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
